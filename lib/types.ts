@@ -64,7 +64,64 @@ export type TerminalAction =
   | 'disable_reactor'
   | 'unlock_vault'
   | 'silence_alarm'
-  | 'disable_turrets';
+  | 'disable_turrets'
+  | 'reveal_patrols';
+
+export type EquipmentId =
+  | 'temporal_cloak'
+  | 'smoke_capsule'
+  | 'emp_device'
+  | 'decoy_device'
+  | 'hacking_kit'
+  | 'security_keycard'
+  | 'shadow_device'
+  | 'temporal_anchor';
+
+export interface EquipmentDef {
+  id: EquipmentId;
+  name: string;
+  shortName: string;
+  description: string;
+  charges: number; // -1 for passive/unlimited cooldown-only
+  cooldown: number; // seconds
+  duration: number; // seconds
+  targets: string;
+  unlockMissionNumber?: number; // undefined or 1 = available from start
+  color: string;
+}
+
+export type ActionState =
+  | 'idle'
+  | 'walk'
+  | 'run'
+  | 'interact'
+  | 'switch'
+  | 'collect'
+  | 'hide'
+  | 'tool'
+  | 'detected';
+
+export type TimelineEventType =
+  | 'interact_start'
+  | 'interact_complete'
+  | 'collect_objective'
+  | 'collect_keycard'
+  | 'drop_keycard'
+  | 'unlock_door'
+  | 'use_ability'
+  | 'use_tool'
+  | 'enter_cover'
+  | 'exit_cover';
+
+export interface TimelineEvent {
+  tick: number;
+  type: TimelineEventType;
+  targetId?: string;
+  toolId?: EquipmentId;
+  x: number;
+  y: number;
+  facing: number;
+}
 
 export interface TerminalDef {
   id: string;
@@ -237,12 +294,16 @@ export interface GhostFrame {
   abilityActive: boolean;
   carryingKeycard: KeycardColor | null;
   droppedAtPadId: string | null;
+  actionState?: ActionState;
+  hiding?: boolean;
+  cloakActive?: boolean;
 }
 
 export interface GhostRecording {
   runIndex: number; // 0, 1, 2
   characterId: CharacterId;
   frames: GhostFrame[];
+  events?: TimelineEvent[];
   endTick: number;
 }
 
@@ -373,6 +434,7 @@ export interface SaveData {
   cosmeticTokens: number;
   selectedCharacter: CharacterId;
   unlockedCharacters: CharacterId[];
+  equippedTools?: EquipmentId[];
   missionProgress: Record<string, MissionProgress>;
   collectedIds: string[];
   upgradeLevels: Record<string, number>;

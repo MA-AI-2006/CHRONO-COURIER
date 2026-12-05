@@ -9,6 +9,7 @@ import {
   AppScreen,
   CharacterId,
   DialogueLine,
+  EquipmentId,
   GameMode,
   MissionDef,
   MissionRunResult,
@@ -287,6 +288,9 @@ export function ChronoCourierApp() {
           saveData={saveData}
           onSelectCharacter={(id: CharacterId) =>
             updateSave((s) => ({ ...s, selectedCharacter: id }))
+          }
+          onSelectTools={(tools: EquipmentId[]) =>
+            updateSave((s) => ({ ...s, equippedTools: tools }))
           }
           onLaunch={() => setScreen('playing')}
           onBack={() =>

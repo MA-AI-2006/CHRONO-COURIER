@@ -24,6 +24,7 @@ import {
   ACHIEVEMENTS,
   CHARACTERS,
   COSMETICS,
+  EQUIPMENT_CATALOG,
   UPGRADES,
   WORLDS,
 } from '@/lib/crewData';
@@ -41,6 +42,7 @@ import { soundEngine } from '@/lib/sound';
 import {
   CharacterId,
   DialogueLine,
+  EquipmentId,
   GameMode,
   MissionDef,
   SaveData,
@@ -320,6 +322,7 @@ export function BriefingScreen({
   mode,
   saveData,
   onSelectCharacter,
+  onSelectTools,
   onLaunch,
   onBack,
 }: {
@@ -327,12 +330,30 @@ export function BriefingScreen({
   mode: GameMode;
   saveData: SaveData;
   onSelectCharacter: (id: CharacterId) => void;
+  onSelectTools: (tools: EquipmentId[]) => void;
   onLaunch: () => void;
   onBack: () => void;
 }) {
   const [storyIdx, setStoryIdx] = useState(0);
   const story = mission.storyBefore || [];
   const showStory = story.length > 0 && storyIdx < story.length;
+
+  const equippedTools: EquipmentId[] =
+    saveData.equippedTools && saveData.equippedTools.length > 0
+      ? saveData.equippedTools.slice(0, 2)
+      : ['temporal_cloak', 'emp_device'];
+
+  const toggleTool = (id: EquipmentId) => {
+    soundEngine.playUiClick();
+    if (equippedTools.includes(id)) {
+      if (equippedTools.length === 1) return; // keep at least 1 tool
+      onSelectTools(equippedTools.filter((t) => t !== id));
+    } else if (equippedTools.length < 2) {
+      onSelectTools([...equippedTools, id]);
+    } else {
+      onSelectTools([equippedTools[1], id]);
+    }
+  };
 
   return (
     <div className="min-h-screen w-full bg-[#060A13] p-6 md:p-10">
@@ -343,7 +364,7 @@ export function BriefingScreen({
         onBack={onBack}
       />
 
-      <div className="w-full max-w-[1000px] mx-auto space-y-6">
+      <div className="w-full max-w-[1100px] mx-auto space-y-6">
         {showStory && (
           <div className="rounded-xl bg-[#0B1120] border border-cyan-500/30 p-5 flex items-center justify-between gap-4">
             <div className="flex items-start gap-4">
@@ -378,29 +399,86 @@ export function BriefingScreen({
         )}
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <div className="lg:col-span-2 rounded-xl bg-[#0B1120] border border-white/10 p-6 space-y-4">
-            <div className="text-xs font-mono text-amber-400">TACTICAL BRIEFING</div>
-            <p className="text-sm text-slate-200 leading-relaxed">{mission.briefing}</p>
+          <div className="lg:col-span-2 space-y-6">
+            <div className="rounded-xl bg-[#0B1120] border border-white/10 p-6 space-y-4">
+              <div className="text-xs font-mono text-amber-400">TACTICAL BRIEFING</div>
+              <p className="text-sm text-slate-200 leading-relaxed">{mission.briefing}</p>
 
-            <div className="pt-3 border-t border-white/10 space-y-2">
-              <div className="text-xs font-medium text-slate-400">Primary Objective</div>
-              <div className="text-sm font-semibold text-white">
-                {mission.primaryObjectiveText}
+              <div className="pt-3 border-t border-white/10 space-y-2">
+                <div className="text-xs font-medium text-slate-400">Primary Objective</div>
+                <div className="text-sm font-semibold text-white">
+                  {mission.primaryObjectiveText}
+                </div>
+              </div>
+
+              <div className="pt-3 border-t border-white/10 space-y-2">
+                <div className="text-xs font-medium text-slate-400">
+                  Optional Objectives (Earn 3 Stars)
+                </div>
+                <ul className="space-y-1 text-xs text-slate-300">
+                  {mission.secondaryObjectives.map((s) => (
+                    <li key={s.id} className="flex items-center gap-2">
+                      <Target className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                      {s.label}
+                    </li>
+                  ))}
+                </ul>
               </div>
             </div>
 
-            <div className="pt-3 border-t border-white/10 space-y-2">
-              <div className="text-xs font-medium text-slate-400">
-                Optional Objectives (Earn 3 Stars)
+            {/* Equipment Loadout Selector (Pick 2 Field Tools for Keys [1] & [2]) */}
+            <div className="rounded-xl bg-[#0B1120] border border-white/10 p-6 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-mono text-cyan-400">
+                    EQUIPMENT LOADOUT (SELECT 2 · KEYS [1] & [2])
+                  </div>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    Tools deployed by ghosts replay automatically in later timelines.
+                  </p>
+                </div>
+                <span className="text-xs font-mono text-slate-300 tabular-nums shrink-0">
+                  {equippedTools.length}/2 Equipped
+                </span>
               </div>
-              <ul className="space-y-1 text-xs text-slate-300">
-                {mission.secondaryObjectives.map((s) => (
-                  <li key={s.id} className="flex items-center gap-2">
-                    <Target className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                    {s.label}
-                  </li>
-                ))}
-              </ul>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                {EQUIPMENT_CATALOG.map((tool) => {
+                  const slotIdx = equippedTools.indexOf(tool.id);
+                  const equipped = slotIdx !== -1;
+                  return (
+                    <button
+                      key={tool.id}
+                      onClick={() => toggleTool(tool.id)}
+                      className={`text-left p-3 rounded-lg border transition-colors flex flex-col justify-between gap-1.5 ${
+                        equipped
+                          ? 'bg-cyan-500/12 border-cyan-400 text-white'
+                          : 'bg-slate-900/60 border-white/10 text-slate-300 hover:border-white/25'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            style={{ backgroundColor: tool.color }}
+                            className="w-2.5 h-2.5 rounded-sm shrink-0"
+                          />
+                          <span className="text-xs font-semibold truncate">{tool.name}</span>
+                        </div>
+                        <span
+                          className={`text-[10px] font-mono shrink-0 ${
+                            equipped ? 'text-cyan-300 font-bold' : 'text-slate-500'
+                          }`}
+                        >
+                          {equipped ? `SLOT [${slotIdx + 1}]` : `${tool.charges}x`}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-400 leading-snug line-clamp-2">
+                        {tool.description}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
 
@@ -1307,8 +1385,8 @@ export function SettingsScreen({
           ))}
 
           <div className="pt-3 border-t border-white/10 text-xs text-slate-400 space-y-1">
-            <div>Move: W A S D or Arrow Keys · Sprint: Shift</div>
-            <div>Interact: E / Space · Ability: Q · Lock Echo: F · Retry: R</div>
+            <div>Move: W A S D or Arrow Keys · Sprint: Shift · Cover: C</div>
+            <div>Interact: E / Space · Tools: 1 / 2 · Ability: Q · Lock Echo: F · Retry: R</div>
           </div>
 
           <div className="pt-3 border-t border-white/10">

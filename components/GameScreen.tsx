@@ -3,15 +3,20 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Anchor,
   Award,
   CheckCircle2,
   Clock,
   Cpu,
+  EyeOff,
   FastForward,
   KeyRound,
+  Maximize2,
+  Minimize2,
   Pause,
   Play,
   RotateCcw,
+  Shield,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
@@ -19,7 +24,7 @@ import {
   Volume2,
   Zap,
 } from 'lucide-react';
-import { CHARACTERS, WORLDS } from '@/lib/crewData';
+import { CHARACTERS, EQUIPMENT_CATALOG, WORLDS } from '@/lib/crewData';
 import { renderGameCanvas } from '@/lib/renderer';
 import {
   createInitialSimState,
@@ -27,13 +32,14 @@ import {
   InputState,
   SimState,
   stepSimulation,
-  TILE_SIZE,
   triggerManualLockAndRewind,
   triggerRetryCurrentLoop,
+  updateViewportSize,
 } from '@/lib/simulation';
 import { soundEngine } from '@/lib/sound';
 import {
   AlertStage,
+  EquipmentId,
   GameMode,
   MissionDef,
   MissionRunResult,
@@ -49,6 +55,13 @@ interface GameScreenProps {
   onNextMission?: () => void;
   hasNextMission: boolean;
   onExitToMenu: () => void;
+}
+
+interface HudToolSlot {
+  id: EquipmentId;
+  chargesLeft: number;
+  cooldownTimer: number;
+  activeTimer: number;
 }
 
 interface HudSnapshot {
@@ -67,6 +80,11 @@ interface HudSnapshot {
   terminalsTotal: number;
   paradoxes: number;
   alarms: number;
+  concealed: boolean;
+  cloakActive: boolean;
+  anchorActive: boolean;
+  contextPrompt: string | null;
+  toolSlots: HudToolSlot[];
   banner: { text: string; color: string } | null;
   paradoxFreeze: boolean;
 }
@@ -81,8 +99,10 @@ export function GameScreen({
   hasNextMission,
   onExitToMenu,
 }: GameScreenProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const simRef = useRef<SimState | null>(null);
+  const dprRef = useRef<number>(1);
   const inputRef = useRef<InputState>({
     up: false,
     down: false,
@@ -91,12 +111,33 @@ export function GameScreen({
     interact: false,
     ability: false,
     sprint: false,
+    crouch: false,
+    tool1: false,
+    tool2: false,
   });
 
   const [paused, setPaused] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const [pauseTab, setPauseTab] = useState<'menu' | 'controls' | 'settings'>('menu');
   const [result, setResult] = useState<MissionRunResult | null>(null);
   const [attemptKey, setAttemptKey] = useState(0);
+
+  const initialTools = (
+    saveData.equippedTools && saveData.equippedTools.length > 0
+      ? saveData.equippedTools
+      : (['temporal_cloak', 'emp_device'] as EquipmentId[])
+  )
+    .slice(0, 2)
+    .map((id) => {
+      const def = EQUIPMENT_CATALOG.find((e) => e.id === id) || EQUIPMENT_CATALOG[0];
+      return {
+        id: def.id,
+        chargesLeft: def.charges,
+        cooldownTimer: 0,
+        activeTimer: 0,
+      };
+    });
+
   const [hud, setHud] = useState<HudSnapshot>({
     timeRemaining: mission.loopDuration,
     loopIndex: 0,
@@ -113,6 +154,11 @@ export function GameScreen({
     terminalsTotal: 0,
     paradoxes: 0,
     alarms: 0,
+    concealed: false,
+    cloakActive: false,
+    anchorActive: false,
+    contextPrompt: null,
+    toolSlots: initialTools,
     banner: null,
     paradoxFreeze: false,
   });
@@ -124,6 +170,26 @@ export function GameScreen({
 
   const resultReportedRef = useRef(false);
 
+  // Track browser fullscreen state
+  useEffect(() => {
+    const onFsChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  const toggleFullscreen = () => {
+    if (typeof document === 'undefined') return;
+    if (!document.fullscreenElement) {
+      (containerRef.current || document.documentElement)
+        .requestFullscreen?.()
+        .catch(() => {});
+    } else {
+      document.exitFullscreen?.().catch(() => {});
+    }
+  };
+
   // Initialize simulation when mission or attemptKey changes
   useEffect(() => {
     soundEngine.unlock();
@@ -132,6 +198,7 @@ export function GameScreen({
     soundEngine.startMusic(mission.worldId);
 
     const sim = createInitialSimState(mission, mode, saveData);
+    updateViewportSize(sim, window.innerWidth, window.innerHeight);
     simRef.current = sim;
     resultReportedRef.current = false;
 
@@ -141,7 +208,27 @@ export function GameScreen({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mission.id, mode, attemptKey]);
 
-  // Keyboard Listeners
+  // Responsive full-viewport canvas sizing
+  useEffect(() => {
+    const handleResize = () => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      dprRef.current = dpr;
+      canvas.width = Math.floor(w * dpr);
+      canvas.height = Math.floor(h * dpr);
+      if (simRef.current) {
+        updateViewportSize(simRef.current, w, h);
+      }
+    };
+    handleResize();
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
+
+  // Keyboard Listeners (WASD/Arrows, Shift, E/Space, Q, C, 1, 2, F, R, Esc)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       const code = e.code;
@@ -162,6 +249,9 @@ export function GameScreen({
       if (code === 'KeyD' || code === 'ArrowRight') inputRef.current.right = true;
       if (code === 'KeyE' || code === 'Space') inputRef.current.interact = true;
       if (code === 'KeyQ') inputRef.current.ability = true;
+      if (code === 'KeyC') inputRef.current.crouch = true;
+      if (code === 'Digit1') inputRef.current.tool1 = true;
+      if (code === 'Digit2') inputRef.current.tool2 = true;
       if (code === 'ShiftLeft' || code === 'ShiftRight') inputRef.current.sprint = true;
 
       if (code === 'KeyF' && simRef.current && !e.repeat) {
@@ -180,18 +270,38 @@ export function GameScreen({
       if (code === 'KeyD' || code === 'ArrowRight') inputRef.current.right = false;
       if (code === 'KeyE' || code === 'Space') inputRef.current.interact = false;
       if (code === 'KeyQ') inputRef.current.ability = false;
+      if (code === 'KeyC') inputRef.current.crouch = false;
+      if (code === 'Digit1') inputRef.current.tool1 = false;
+      if (code === 'Digit2') inputRef.current.tool2 = false;
       if (code === 'ShiftLeft' || code === 'ShiftRight') inputRef.current.sprint = false;
+    };
+
+    const handleBlur = () => {
+      inputRef.current = {
+        up: false,
+        down: false,
+        left: false,
+        right: false,
+        interact: false,
+        ability: false,
+        sprint: false,
+        crouch: false,
+        tool1: false,
+        tool2: false,
+      };
     };
 
     window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('keyup', handleKeyUp);
+    window.addEventListener('blur', handleBlur);
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('keyup', handleKeyUp);
+      window.removeEventListener('blur', handleBlur);
     };
   }, []);
 
-  // Main 60Hz Fixed-Timestep Loop + Render Loop
+  // Main 60Hz Fixed-Timestep Loop + Full-Viewport Render Loop
   useEffect(() => {
     let rafId = 0;
     let lastTime = performance.now();
@@ -217,7 +327,7 @@ export function GameScreen({
       if (sim && canvas) {
         const ctx = canvas.getContext('2d');
         if (ctx) {
-          renderGameCanvas(ctx, sim, now);
+          renderGameCanvas(ctx, sim, now, dprRef.current);
         }
 
         if (sim.finished && sim.result && !resultReportedRef.current) {
@@ -230,6 +340,10 @@ export function GameScreen({
         if (hudCounter % 3 === 0 || sim.finished) {
           const reqObjs = sim.mission.objectives.filter((o) => o.requiredForWin);
           const reqTerms = sim.mission.terminals.filter((t) => t.isObjective);
+          const cloakActive =
+            (sim.abilityTimer > 0 && sim.characterId === 'shade') ||
+            (sim.toolActiveTimers['temporal_cloak'] || 0) > 0;
+
           setHud({
             timeRemaining: Math.max(0, (sim.maxTicks - sim.tick) * FIXED_DT),
             loopIndex: sim.loopIndex,
@@ -248,6 +362,16 @@ export function GameScreen({
             terminalsTotal: sim.mission.terminals.length,
             paradoxes: sim.paradoxesThisAttempt,
             alarms: sim.alarmsTriggered,
+            concealed: sim.concealed,
+            cloakActive,
+            anchorActive: sim.anchorTimer > 0,
+            contextPrompt: sim.contextPrompt,
+            toolSlots: sim.toolSlots.map((s) => ({
+              id: s.id,
+              chargesLeft: s.chargesLeft,
+              cooldownTimer: s.cooldownTimer,
+              activeTimer: s.activeTimer,
+            })),
             banner: sim.statusBanner
               ? { text: sim.statusBanner.text, color: sim.statusBanner.color }
               : null,
@@ -263,34 +387,43 @@ export function GameScreen({
     return () => cancelAnimationFrame(rafId);
   }, [onMissionFinished]);
 
+  const pulseInput = (key: 'ability' | 'crouch' | 'tool1' | 'tool2') => {
+    inputRef.current[key] = true;
+    setTimeout(() => {
+      inputRef.current[key] = false;
+    }, 90);
+  };
+
   const charDef =
     CHARACTERS.find((c) => c.id === saveData.selectedCharacter) || CHARACTERS[0];
   const world = WORLDS.find((w) => w.id === mission.worldId) || WORLDS[0];
-  const canvasW = mission.gridW * TILE_SIZE;
-  const canvasH = mission.gridH * TILE_SIZE;
 
   const hpSegments = Math.round((hud.stabilityHp / 100) * 10);
   const energySegments = Math.round((hud.energy / 100) * 10);
 
   return (
     <div
-      className={`min-h-screen w-full bg-[#050811] flex flex-col items-center justify-between p-3 md:p-5 select-none ${
+      ref={containerRef}
+      className={`fixed inset-0 w-screen h-screen overflow-hidden bg-[#04070E] select-none ${
         hud.paradoxFreeze ? 'animate-paradox' : ''
       }`}
     >
-      {/* TOP BAR HUD */}
-      <div className="w-full max-w-[1220px] grid grid-cols-1 md:grid-cols-3 gap-3 items-center mb-2">
-        {/* Top-Left: Mission Info & Objectives */}
-        <div className="bg-[#0B1120]/90 border border-white/10 rounded-lg px-4 py-2.5 flex flex-col gap-1">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-cyan-400 truncate">
+      {/* FULL-VIEWPORT GAME WORLD CANVAS */}
+      <canvas ref={canvasRef} className="block w-full h-full" />
+
+      {/* TOP OVERLAY HUD BAR */}
+      <div className="pointer-events-none fixed top-0 left-0 right-0 z-20 p-3 md:p-4 flex flex-wrap items-start justify-between gap-3">
+        {/* Top-Left: Mission Info & Primary Objective */}
+        <div className="pointer-events-auto bg-[#070B14]/82 backdrop-blur-md border border-white/10 rounded-lg px-3.5 py-2 max-w-xs md:max-w-sm shadow-lg">
+          <div className="flex items-center justify-between gap-3 text-[11px]">
+            <span className="font-medium text-cyan-400 truncate">
               {world.name} · {mission.title}
             </span>
-            <span className="text-[11px] font-mono text-slate-400 shrink-0">
+            <span className="font-mono text-slate-400 shrink-0">
               {mode.replace('_', ' ').toUpperCase()}
             </span>
           </div>
-          <div className="text-xs text-slate-200 flex items-center gap-2">
+          <div className="text-xs text-slate-100 flex items-center gap-2 mt-1">
             <CheckCircle2
               className={`w-3.5 h-3.5 shrink-0 ${
                 hud.objectivesDone >= hud.objectivesTotal
@@ -299,73 +432,90 @@ export function GameScreen({
               }`}
             />
             <span className="truncate">{mission.primaryObjectiveText}</span>
-            <span className="font-mono text-xs text-amber-300 tabular-nums shrink-0">
+            <span className="font-mono text-xs text-amber-300 tabular-nums shrink-0 ml-auto">
               {hud.objectivesDone}/{hud.objectivesTotal}
             </span>
           </div>
         </div>
 
-        {/* Top-Center: 30.00s Chrono Clock + 4-Timeline Track */}
-        <div className="bg-[#0B1120]/95 border border-cyan-500/30 rounded-lg px-4 py-2 flex flex-col items-center">
-          <div className="flex items-center gap-4">
-            <div className="flex items-center gap-1.5">
-              <Clock
-                className={`w-4 h-4 ${
-                  hud.timeRemaining < 7 ? 'text-red-400' : 'text-cyan-400'
+        {/* Top-Center: 30.00s Chrono Clock + T1..T4 Timeline Track + Floating Banner */}
+        <div className="pointer-events-none flex flex-col items-center gap-2">
+          <div className="pointer-events-auto bg-[#070B14]/86 backdrop-blur-md border border-cyan-500/30 rounded-lg px-4 py-2 shadow-lg flex flex-col items-center">
+            <div className="flex items-center gap-3.5">
+              <div className="flex items-center gap-1.5">
+                <Clock
+                  className={`w-4 h-4 ${
+                    hud.timeRemaining < 7 ? 'text-red-400' : 'text-cyan-400'
+                  }`}
+                />
+                <span
+                  className={`font-mono text-xl md:text-2xl font-bold tabular-nums tracking-tight ${
+                    hud.timeRemaining < 7 ? 'text-red-400' : 'text-white'
+                  }`}
+                >
+                  {hud.timeRemaining.toFixed(2)}s
+                </span>
+              </div>
+
+              <div className="h-5 w-px bg-white/15" />
+
+              <div className="flex items-center gap-1">
+                {Array.from({ length: hud.maxLoops }).map((_, i) => {
+                  const isActive = i === hud.loopIndex;
+                  const isGhost = i < hud.loopIndex;
+                  return (
+                    <div
+                      key={i}
+                      className={`px-1.5 py-0.5 rounded text-[11px] font-mono font-semibold border ${
+                        isActive
+                          ? 'bg-cyan-500/20 border-cyan-400 text-cyan-200'
+                          : isGhost
+                          ? 'bg-purple-500/20 border-purple-400/50 text-purple-200'
+                          : 'bg-slate-900/80 border-white/10 text-slate-500'
+                      }`}
+                    >
+                      T{i + 1}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="w-full h-1 bg-slate-900 rounded-full overflow-hidden mt-1.5">
+              <div
+                className={`h-full transition-none ${
+                  hud.timeRemaining < 7 ? 'bg-red-500' : 'bg-cyan-400'
                 }`}
+                style={{
+                  width: `${Math.max(
+                    0,
+                    Math.min(100, (hud.timeRemaining / mission.loopDuration) * 100)
+                  )}%`,
+                }}
               />
-              <span
-                className={`font-mono text-2xl font-bold tabular-nums tracking-tight ${
-                  hud.timeRemaining < 7 ? 'text-red-400' : 'text-white'
-                }`}
-              >
-                {hud.timeRemaining.toFixed(2)}s
-              </span>
-            </div>
-
-            <div className="h-6 w-px bg-white/10" />
-
-            <div className="flex items-center gap-1.5">
-              {Array.from({ length: hud.maxLoops }).map((_, i) => {
-                const isActive = i === hud.loopIndex;
-                const isGhost = i < hud.loopIndex;
-                return (
-                  <div
-                    key={i}
-                    className={`px-2 py-0.5 rounded text-[11px] font-mono font-semibold border ${
-                      isActive
-                        ? 'bg-cyan-500/20 border-cyan-400 text-cyan-200'
-                        : isGhost
-                        ? 'bg-purple-500/20 border-purple-400/50 text-purple-200'
-                        : 'bg-slate-900 border-white/10 text-slate-500'
-                    }`}
-                  >
-                    T{i + 1}
-                  </div>
-                );
-              })}
             </div>
           </div>
-          {/* Timeline progress bar */}
-          <div className="w-full h-1.5 bg-slate-900 rounded-full overflow-hidden mt-1.5">
+
+          {hud.banner && !hud.paradoxFreeze && (
             <div
-              className={`h-full transition-none ${
-                hud.timeRemaining < 7 ? 'bg-red-500' : 'bg-cyan-400'
-              }`}
-              style={{
-                width: `${Math.max(
-                  0,
-                  Math.min(100, (hud.timeRemaining / mission.loopDuration) * 100)
-                )}%`,
-              }}
-            />
-          </div>
+              style={{ borderColor: hud.banner.color, color: hud.banner.color }}
+              className="px-3.5 py-1 rounded bg-[#060A13]/90 backdrop-blur-sm border text-xs font-mono font-bold tracking-wider shadow-lg whitespace-nowrap"
+            >
+              {hud.banner.text}
+            </div>
+          )}
+
+          {hud.contextPrompt && !hud.paradoxFreeze && (
+            <div className="px-3 py-1 rounded bg-[#0B1120]/90 border border-cyan-400/40 text-[11px] font-mono text-cyan-200 shadow-md whitespace-nowrap">
+              {hud.contextPrompt}
+            </div>
+          )}
         </div>
 
-        {/* Top-Right: Security Alert State & Pause */}
-        <div className="bg-[#0B1120]/90 border border-white/10 rounded-lg px-4 py-2.5 flex items-center justify-between gap-3">
-          <div className="flex flex-col gap-1 flex-1 min-w-0">
-            <div className="flex items-center gap-2">
+        {/* Top-Right: Security Alert + Keycard + Fullscreen + Pause */}
+        <div className="pointer-events-auto bg-[#070B14]/82 backdrop-blur-md border border-white/10 rounded-lg px-3.5 py-2 flex items-center gap-3 shadow-lg">
+          <div className="flex flex-col gap-1 min-w-[130px]">
+            <div className="flex items-center gap-1.5">
               {hud.alertStage === 'LOCKDOWN' ? (
                 <ShieldAlert className="w-4 h-4 text-red-400 shrink-0" />
               ) : hud.alertStage === 'SUSPICIOUS' ? (
@@ -406,8 +556,20 @@ export function GameScreen({
           </div>
 
           <button
+            onClick={toggleFullscreen}
+            title={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
+            className="p-2 rounded-md bg-slate-800/80 hover:bg-slate-700 border border-white/10 text-slate-200 transition-colors"
+          >
+            {isFullscreen ? (
+              <Minimize2 className="w-4 h-4" />
+            ) : (
+              <Maximize2 className="w-4 h-4" />
+            )}
+          </button>
+
+          <button
             onClick={() => setPaused(true)}
-            className="px-3 py-2 rounded-md bg-slate-800/80 hover:bg-slate-700 border border-white/10 text-xs font-medium text-slate-200 flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            className="px-3 py-2 rounded-md bg-slate-800/80 hover:bg-slate-700 border border-white/10 text-xs font-medium text-slate-200 flex items-center gap-1.5 whitespace-nowrap"
           >
             <Pause className="w-3.5 h-3.5" />
             Pause
@@ -415,56 +577,56 @@ export function GameScreen({
         </div>
       </div>
 
-      {/* GAME CANVAS STAGE */}
-      <div className="relative flex-1 w-full max-w-[1220px] flex items-center justify-center my-1">
-        <div className="relative rounded-xl overflow-hidden border border-white/15 shadow-2xl bg-[#04070E]">
-          <canvas
-            ref={canvasRef}
-            width={canvasW}
-            height={canvasH}
-            className="block max-w-full max-h-[68vh] w-auto h-auto"
-          />
-
-          {/* Floating Event Banner */}
-          {hud.banner && !hud.paradoxFreeze && (
-            <div
-              style={{ borderColor: hud.banner.color, color: hud.banner.color }}
-              className="pointer-events-none absolute top-4 left-1/2 -translate-x-1/2 px-4 py-1.5 rounded-md bg-[#060A13]/90 border text-xs font-mono font-bold tracking-wider shadow-lg whitespace-nowrap"
-            >
-              {hud.banner.text}
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* BOTTOM HUD BAR (Reference-inspired Segmented Health/Energy + Q/E/F/R Slots) */}
-      <div className="w-full max-w-[1220px] flex flex-wrap items-center justify-between gap-4 mt-2">
-        {/* Bottom-Left: Segmented Stability & Chrono Energy */}
-        <div className="bg-[#0B1120]/90 border border-white/10 rounded-lg px-4 py-2.5 flex items-center gap-5">
+      {/* BOTTOM OVERLAY HUD BAR */}
+      <div className="pointer-events-none fixed bottom-0 left-0 right-0 z-20 p-3 md:p-4 flex flex-wrap items-end justify-between gap-3">
+        {/* Bottom-Left: Operative Status, STAB/SYNC & Active Stealth Effects */}
+        <div className="pointer-events-auto bg-[#070B14]/82 backdrop-blur-md border border-white/10 rounded-lg px-3.5 py-2.5 flex items-center gap-4 shadow-lg">
           <div className="flex flex-col">
-            <span className="text-[11px] font-medium text-slate-400">
-              {charDef.name} · {charDef.codename}
-            </span>
-            <div className="flex items-center gap-2 mt-1">
+            <div className="flex items-center gap-2 text-[11px] font-medium text-slate-300">
+              <span>
+                {charDef.name} · {charDef.codename}
+              </span>
+              {hud.concealed && (
+                <span className="flex items-center gap-1 text-cyan-300 font-mono">
+                  <EyeOff className="w-3 h-3" />
+                  HIDDEN
+                </span>
+              )}
+              {hud.cloakActive && (
+                <span className="flex items-center gap-1 text-purple-300 font-mono">
+                  <Shield className="w-3 h-3" />
+                  CLOAK
+                </span>
+              )}
+              {hud.anchorActive && (
+                <span className="flex items-center gap-1 text-pink-300 font-mono">
+                  <Anchor className="w-3 h-3" />
+                  ANCHOR
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2 mt-1.5">
               <span className="text-[10px] font-mono text-red-400 w-9">STAB</span>
               <div className="flex items-center gap-1">
                 {Array.from({ length: 10 }).map((_, idx) => (
                   <div
                     key={idx}
-                    className={`w-3.5 h-2.5 rounded-[2px] ${
+                    className={`w-3 h-2 rounded-[2px] ${
                       idx < hpSegments ? 'bg-red-500' : 'bg-slate-800'
                     }`}
                   />
                 ))}
               </div>
             </div>
+
             <div className="flex items-center gap-2 mt-1">
               <span className="text-[10px] font-mono text-cyan-400 w-9">SYNC</span>
               <div className="flex items-center gap-1">
                 {Array.from({ length: 10 }).map((_, idx) => (
                   <div
                     key={idx}
-                    className={`w-3.5 h-2.5 rounded-[2px] ${
+                    className={`w-3 h-2 rounded-[2px] ${
                       idx < energySegments ? 'bg-cyan-400' : 'bg-slate-800'
                     }`}
                   />
@@ -473,31 +635,61 @@ export function GameScreen({
             </div>
           </div>
 
-          <div className="hidden sm:flex flex-col text-xs text-slate-400 border-l border-white/10 pl-4">
-            <span className="font-mono text-[11px] text-slate-300">
-              Paradoxes: <span className="tabular-nums text-white">{hud.paradoxes}</span> · Alarms:{' '}
-              <span className="tabular-nums text-white">{hud.alarms}</span>
+          <div className="hidden lg:flex flex-col text-[11px] text-slate-400 border-l border-white/10 pl-3.5 font-mono tabular-nums">
+            <span>
+              Paradoxes: <strong className="text-white">{hud.paradoxes}</strong> · Alarms:{' '}
+              <strong className="text-white">{hud.alarms}</strong>
             </span>
-            <span className="text-[11px] text-slate-400">
-              Move: WASD / Arrows · Sprint: Shift
+            <span className="text-slate-400 mt-0.5">
+              WASD Move · Shift Sprint
             </span>
           </div>
         </div>
 
-        {/* Bottom-Right: Framed Action Slots (Q, E, F, R) */}
-        <div className="flex items-center gap-2">
+        {/* Bottom-Right: Equipment Tools [1]/[2], Ability [Q], Cover [C], Hack [E], Lock [F], Retry [R] */}
+        <div className="pointer-events-auto flex flex-wrap items-center gap-1.5 md:gap-2">
+          {hud.toolSlots.map((slot, idx) => {
+            const def =
+              EQUIPMENT_CATALOG.find((e) => e.id === slot.id) || EQUIPMENT_CATALOG[0];
+            const onCooldown = slot.cooldownTimer > 0;
+            const outOfCharges = slot.chargesLeft === 0;
+            const activeNow = slot.activeTimer > 0;
+
+            return (
+              <button
+                key={`${slot.id}-${idx}`}
+                disabled={onCooldown || outOfCharges}
+                onClick={() => pulseInput(idx === 0 ? 'tool1' : 'tool2')}
+                title={`${def.name}: ${def.description}`}
+                className={`px-2.5 py-2 rounded-lg border flex items-center gap-2 text-xs font-medium transition-colors backdrop-blur-md ${
+                  activeNow
+                    ? 'bg-cyan-500/25 border-cyan-400 text-white'
+                    : onCooldown || outOfCharges
+                    ? 'bg-[#070B14]/75 border-white/10 text-slate-500 cursor-not-allowed'
+                    : 'bg-[#070B14]/88 border-white/15 hover:border-cyan-400/60 text-slate-100'
+                }`}
+              >
+                <span
+                  style={{ backgroundColor: def.color }}
+                  className="w-2.5 h-2.5 rounded-sm shrink-0"
+                />
+                <div className="text-left leading-tight">
+                  <div className="font-mono text-[10px] text-slate-400">
+                    [{idx + 1}] {onCooldown ? `${slot.cooldownTimer.toFixed(0)}s` : `x${slot.chargesLeft}`}
+                  </div>
+                  <div className="whitespace-nowrap">{def.shortName}</div>
+                </div>
+              </button>
+            );
+          })}
+
           <button
-            onClick={() => {
-              inputRef.current.ability = true;
-              setTimeout(() => {
-                inputRef.current.ability = false;
-              }, 80);
-            }}
+            onClick={() => pulseInput('ability')}
             title={charDef.abilityDesc}
-            className={`px-3 py-2 rounded-lg border flex items-center gap-2 text-xs font-medium transition-colors ${
+            className={`px-2.5 py-2 rounded-lg border flex items-center gap-2 text-xs font-medium transition-colors backdrop-blur-md ${
               hud.abilityTimer > 0
-                ? 'bg-cyan-500/20 border-cyan-400 text-cyan-200'
-                : 'bg-[#0B1120]/90 border-white/15 hover:border-cyan-400/60 text-slate-200'
+                ? 'bg-cyan-500/25 border-cyan-400 text-cyan-200'
+                : 'bg-[#070B14]/88 border-white/15 hover:border-cyan-400/60 text-slate-200'
             }`}
           >
             <Zap className="w-4 h-4 text-cyan-400" />
@@ -508,21 +700,39 @@ export function GameScreen({
           </button>
 
           <button
+            onClick={() => pulseInput('crouch')}
+            title="Take or exit cover near props/crates"
+            className={`px-2.5 py-2 rounded-lg border flex items-center gap-2 text-xs font-medium transition-colors backdrop-blur-md ${
+              hud.concealed
+                ? 'bg-emerald-500/25 border-emerald-400 text-emerald-200'
+                : 'bg-[#070B14]/88 border-white/15 hover:border-emerald-400/60 text-slate-200'
+            }`}
+          >
+            <EyeOff className="w-4 h-4 text-emerald-400" />
+            <div className="text-left leading-tight">
+              <div className="font-mono text-[10px] text-slate-400">[C]</div>
+              <div className="whitespace-nowrap">Cover</div>
+            </div>
+          </button>
+
+          <button
             onMouseDown={() => (inputRef.current.interact = true)}
             onMouseUp={() => (inputRef.current.interact = false)}
             onMouseLeave={() => (inputRef.current.interact = false)}
-            className="px-3 py-2 rounded-lg bg-[#0B1120]/90 border border-white/15 hover:border-emerald-400/60 text-slate-200 flex items-center gap-2 text-xs font-medium transition-colors"
+            onTouchStart={() => (inputRef.current.interact = true)}
+            onTouchEnd={() => (inputRef.current.interact = false)}
+            className="px-2.5 py-2 rounded-lg bg-[#070B14]/88 backdrop-blur-md border border-white/15 hover:border-emerald-400/60 text-slate-200 flex items-center gap-2 text-xs font-medium transition-colors"
           >
             <Cpu className="w-4 h-4 text-emerald-400" />
             <div className="text-left leading-tight">
-              <div className="font-mono text-[10px] text-slate-400">[E / Space]</div>
-              <div className="whitespace-nowrap">Hack / Interact</div>
+              <div className="font-mono text-[10px] text-slate-400">[E]</div>
+              <div className="whitespace-nowrap">Hack</div>
             </div>
           </button>
 
           <button
             onClick={() => simRef.current && triggerManualLockAndRewind(simRef.current)}
-            className="px-3 py-2 rounded-lg bg-[#0B1120]/90 border border-white/15 hover:border-purple-400/60 text-slate-200 flex items-center gap-2 text-xs font-medium transition-colors"
+            className="px-2.5 py-2 rounded-lg bg-[#070B14]/88 backdrop-blur-md border border-white/15 hover:border-purple-400/60 text-slate-200 flex items-center gap-2 text-xs font-medium transition-colors"
           >
             <FastForward className="w-4 h-4 text-purple-400" />
             <div className="text-left leading-tight">
@@ -533,12 +743,12 @@ export function GameScreen({
 
           <button
             onClick={() => simRef.current && triggerRetryCurrentLoop(simRef.current)}
-            className="px-3 py-2 rounded-lg bg-[#0B1120]/90 border border-white/15 hover:border-amber-400/60 text-slate-200 flex items-center gap-2 text-xs font-medium transition-colors"
+            className="px-2.5 py-2 rounded-lg bg-[#070B14]/88 backdrop-blur-md border border-white/15 hover:border-amber-400/60 text-slate-200 flex items-center gap-2 text-xs font-medium transition-colors"
           >
             <RotateCcw className="w-4 h-4 text-amber-400" />
             <div className="text-left leading-tight">
               <div className="font-mono text-[10px] text-slate-400">[R]</div>
-              <div className="whitespace-nowrap">Retry Loop</div>
+              <div className="whitespace-nowrap">Retry</div>
             </div>
           </button>
         </div>
@@ -597,24 +807,32 @@ export function GameScreen({
             )}
 
             {pauseTab === 'controls' && (
-              <div className="space-y-3 text-sm text-slate-300">
-                <div className="flex justify-between border-b border-white/10 pb-2">
+              <div className="space-y-2.5 text-sm text-slate-300">
+                <div className="flex justify-between border-b border-white/10 pb-1.5">
                   <span>Move</span>
                   <span className="font-mono text-cyan-300">W A S D / Arrows</span>
                 </div>
-                <div className="flex justify-between border-b border-white/10 pb-2">
+                <div className="flex justify-between border-b border-white/10 pb-1.5">
                   <span>Hold to Hack Terminal</span>
                   <span className="font-mono text-cyan-300">E or Space</span>
                 </div>
-                <div className="flex justify-between border-b border-white/10 pb-2">
+                <div className="flex justify-between border-b border-white/10 pb-1.5">
+                  <span>Take / Exit Cover</span>
+                  <span className="font-mono text-cyan-300">C</span>
+                </div>
+                <div className="flex justify-between border-b border-white/10 pb-1.5">
+                  <span>Equipped Field Tools</span>
+                  <span className="font-mono text-cyan-300">1 / 2</span>
+                </div>
+                <div className="flex justify-between border-b border-white/10 pb-1.5">
                   <span>Crew Special Ability</span>
                   <span className="font-mono text-cyan-300">Q</span>
                 </div>
-                <div className="flex justify-between border-b border-white/10 pb-2">
+                <div className="flex justify-between border-b border-white/10 pb-1.5">
                   <span>Lock Echo & Start Next Loop</span>
                   <span className="font-mono text-cyan-300">F</span>
                 </div>
-                <div className="flex justify-between border-b border-white/10 pb-2">
+                <div className="flex justify-between border-b border-white/10 pb-1.5">
                   <span>Restart Current Loop Only</span>
                   <span className="font-mono text-cyan-300">R</span>
                 </div>
@@ -730,7 +948,6 @@ export function GameScreen({
                   </div>
                 </div>
 
-                {/* Stars */}
                 <div className="flex items-center justify-center gap-3 py-4">
                   {[1, 2, 3].map((s) => (
                     <Star
@@ -744,7 +961,6 @@ export function GameScreen({
                   ))}
                 </div>
 
-                {/* Rewards & Metrics */}
                 <div className="grid grid-cols-4 gap-2 text-center bg-slate-900/80 border border-white/10 rounded-lg p-3 mb-4">
                   <div>
                     <div className="text-[11px] text-slate-400">Score</div>
@@ -772,7 +988,6 @@ export function GameScreen({
                   </div>
                 </div>
 
-                {/* Secondary Objectives */}
                 <div className="space-y-1.5 mb-4">
                   {mission.secondaryObjectives.map((sec) => {
                     const done = result.secondaryCompleted.includes(sec.id);

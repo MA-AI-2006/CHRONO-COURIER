@@ -12,6 +12,10 @@ export function loadSaveData(): SaveData {
     return {
       ...DEFAULT_SAVE_DATA,
       ...parsed,
+      equippedTools:
+        parsed.equippedTools && parsed.equippedTools.length > 0
+          ? parsed.equippedTools
+          : [...(DEFAULT_SAVE_DATA.equippedTools || ['temporal_cloak', 'emp_device'])],
       equippedCosmetics: {
         ...DEFAULT_SAVE_DATA.equippedCosmetics,
         ...(parsed.equippedCosmetics || {}),

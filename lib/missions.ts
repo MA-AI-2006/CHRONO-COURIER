@@ -230,15 +230,21 @@ function buildLinearGhost(
     const b = pts[Math.min(segIdx + 1, pts.length - 1)];
     const span = Math.max(1, b.tick - a.tick);
     const alpha = a === b ? 1 : Math.min(1, Math.max(0, (t - a.tick) / span));
-    const px = (a.x + (b.x - a.x) * alpha + 0.5) * 44;
-    const py = (a.y + (b.y - a.y) * alpha + 0.5) * 44;
+    const px = (a.x + (b.x - a.x) * alpha + 0.5) * 52;
+    const py = (a.y + (b.y - a.y) * alpha + 0.5) * 52;
     const facing = Math.atan2(b.y - a.y, b.x - a.x) || 0;
+    const interactingId =
+      a.interactId && a.x === b.x && a.y === b.y
+        ? a.interactId
+        : alpha >= 0.99 && b.interactId
+        ? b.interactId
+        : null;
     frames.push({
       tick: t,
       x: px,
       y: py,
       facing,
-      interactingId: alpha >= 0.99 && b.interactId ? b.interactId : null,
+      interactingId,
       abilityActive: false,
       carryingKeycard: null,
       droppedAtPadId: null,
