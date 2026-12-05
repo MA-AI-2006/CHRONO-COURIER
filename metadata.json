@@ -1,0 +1,8 @@
+{
+  "name": "CHRONO-COURIER",
+  "description": "One Heist. Four Timelines. Infinite Possibilities. A 2D time-loop stealth puzzle heist adventure.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
