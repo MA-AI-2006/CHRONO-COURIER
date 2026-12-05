@@ -1,20 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
-import { motion } from 'motion/react';
-import {
-  Award,
-  BookOpen,
-  Compass,
-  Cpu,
-  Flame,
-  Play,
-  RotateCcw,
-  Settings as SettingsIcon,
-  Trophy,
-  Users,
-} from 'lucide-react';
-import { ACHIEVEMENTS, CHARACTERS, WORLDS } from '@/lib/crewData';
+import { ACHIEVEMENTS, WORLDS } from '@/lib/crewData';
 import { CAMPAIGN_MISSIONS, getMissionsForWorld } from '@/lib/missions';
 import { soundEngine } from '@/lib/sound';
 import { loadSaveData, persistSaveData, resetSaveData } from '@/lib/storage';
@@ -29,7 +16,7 @@ import {
   WorldId,
 } from '@/lib/types';
 import { GameScreen } from './GameScreen';
-import { MainMenuCanvas } from './MainMenuCanvas';
+import { MainMenuScreen } from './MainMenuScreen';
 import {
   AchievementsScreen,
   BriefingScreen,
@@ -256,158 +243,17 @@ export function ChronoCourierApp() {
   return (
     <div className="min-h-screen w-full bg-[#060A13] text-slate-100">
       {screen === 'main_menu' && (
-        <div className="relative min-h-screen w-full flex items-center px-6 md:px-16 py-10 overflow-hidden">
-          <MainMenuCanvas />
-
-          <motion.div
-            initial={{ opacity: 0, y: 14 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.35 }}
-            className="relative z-10 w-full max-w-xl space-y-8"
-          >
-            <div className="space-y-2.5">
-              <div className="text-xs font-mono tracking-widest text-cyan-400">
-                2097 · PARADOX CREW OPERATIONS
-              </div>
-              <h1 className="font-display text-5xl md:text-6xl font-extrabold tracking-tight text-white leading-none">
-                CHRONO-COURIER
-              </h1>
-              <p className="text-sm md:text-base font-mono tracking-wide text-amber-300">
-                ONE HEIST. FOUR TIMELINES. INFINITE POSSIBILITIES.
-              </p>
-              <p className="text-sm text-slate-300 max-w-md pt-1 leading-relaxed">
-                Coordinate up to four 30-second timeline echoes of yourself to bypass
-                Meridian vaults, laser grids, and security patrols—without colliding with
-                your own past.
-              </p>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-w-md">
-              <button
-                onClick={handleContinue}
-                className="sm:col-span-2 py-3.5 px-5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-sm flex items-center justify-between transition-colors"
-              >
-                <span className="flex items-center gap-2.5">
-                  <Play className="w-4 h-4 fill-slate-950" />
-                  {saveData.stats.totalCompleted > 0 ? 'Continue Heist' : 'Start Campaign'}
-                </span>
-                <span className="font-mono text-xs opacity-80">
-                  {Object.values(saveData.missionProgress).filter((p) => p.completed).length}
-                  /25
-                </span>
-              </button>
-
-              <button
-                onClick={() => {
-                  soundEngine.unlock();
-                  soundEngine.playUiClick();
-                  soundEngine.startMusic('menu');
-                  setScreen('world_map');
-                }}
-                className="py-2.5 px-4 rounded-lg bg-[#0B1120]/90 hover:bg-slate-800 border border-white/15 text-sm font-medium text-white flex items-center gap-2.5"
-              >
-                <Compass className="w-4 h-4 text-cyan-400" />
-                Campaign
-              </button>
-
-              <button
-                onClick={() => {
-                  soundEngine.unlock();
-                  soundEngine.playUiClick();
-                  setScreen('special_modes');
-                }}
-                className="py-2.5 px-4 rounded-lg bg-[#0B1120]/90 hover:bg-slate-800 border border-white/15 text-sm font-medium text-white flex items-center gap-2.5"
-              >
-                <Flame className="w-4 h-4 text-amber-400" />
-                Special Modes
-              </button>
-
-              <button
-                onClick={() => {
-                  soundEngine.unlock();
-                  soundEngine.playUiClick();
-                  setScreen('crew_room');
-                }}
-                className="py-2.5 px-4 rounded-lg bg-[#0B1120]/90 hover:bg-slate-800 border border-white/15 text-sm font-medium text-white flex items-center gap-2.5"
-              >
-                <Users className="w-4 h-4 text-emerald-400" />
-                Crew
-              </button>
-
-              <button
-                onClick={() => {
-                  soundEngine.unlock();
-                  soundEngine.playUiClick();
-                  setScreen('upgrade_lab');
-                }}
-                className="py-2.5 px-4 rounded-lg bg-[#0B1120]/90 hover:bg-slate-800 border border-white/15 text-sm font-medium text-white flex items-center gap-2.5"
-              >
-                <Cpu className="w-4 h-4 text-purple-400" />
-                Upgrades
-              </button>
-
-              <button
-                onClick={() => {
-                  soundEngine.unlock();
-                  soundEngine.playUiClick();
-                  setScreen('collectibles');
-                }}
-                className="py-2.5 px-4 rounded-lg bg-[#0B1120]/90 hover:bg-slate-800 border border-white/15 text-sm font-medium text-white flex items-center gap-2.5"
-              >
-                <BookOpen className="w-4 h-4 text-purple-300" />
-                Collectibles
-              </button>
-
-              <button
-                onClick={() => {
-                  soundEngine.unlock();
-                  soundEngine.playUiClick();
-                  setScreen('achievements');
-                }}
-                className="py-2.5 px-4 rounded-lg bg-[#0B1120]/90 hover:bg-slate-800 border border-white/15 text-sm font-medium text-white flex items-center gap-2.5"
-              >
-                <Trophy className="w-4 h-4 text-amber-300" />
-                Achievements
-              </button>
-
-              <button
-                onClick={handleNewGame}
-                className="py-2.5 px-4 rounded-lg bg-[#0B1120]/90 hover:bg-slate-800 border border-white/15 text-sm font-medium text-slate-200 flex items-center gap-2.5"
-              >
-                <RotateCcw className="w-4 h-4 text-slate-400" />
-                {confirmNewGame ? 'Confirm Reset?' : 'New Game'}
-              </button>
-
-              <button
-                onClick={() => {
-                  soundEngine.unlock();
-                  soundEngine.playUiClick();
-                  setScreen('settings');
-                }}
-                className="py-2.5 px-4 rounded-lg bg-[#0B1120]/90 hover:bg-slate-800 border border-white/15 text-sm font-medium text-slate-200 flex items-center gap-2.5"
-              >
-                <SettingsIcon className="w-4 h-4 text-slate-400" />
-                Settings
-              </button>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-4 text-xs font-mono text-slate-400 pt-2">
-              <span className="flex items-center gap-1.5">
-                <Award className="w-3.5 h-3.5 text-amber-400" />
-                {saveData.credits} Credits
-              </span>
-              <span aria-hidden="true">·</span>
-              <span>
-                Active:{' '}
-                {CHARACTERS.find((c) => c.id === saveData.selectedCharacter)?.name || 'Nova'}
-              </span>
-              <span aria-hidden="true">·</span>
-              <span>
-                Achievements: {saveData.unlockedAchievements.length}/{ACHIEVEMENTS.length}
-              </span>
-            </div>
-          </motion.div>
-        </div>
+        <MainMenuScreen
+          saveData={saveData}
+          confirmNewGame={confirmNewGame}
+          onCancelNewGame={() => setConfirmNewGame(false)}
+          onContinue={handleContinue}
+          onNewGame={handleNewGame}
+          onNavigate={(target) => {
+            setConfirmNewGame(false);
+            setScreen(target);
+          }}
+        />
       )}
 
       {screen === 'world_map' && (
